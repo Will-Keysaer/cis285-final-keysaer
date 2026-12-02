@@ -18,3 +18,46 @@
 
 ## 2026-12-02 — Fix clipped text in architecture diagram
 **Tool:** Claude Code. Fixed labels cut off at the right edge of `architecture.puml`: moved the legend to the bottom left, shortened and split its lines, and shortened the dotted "client-side" arrow label to "client-side\ncalcs".
+
+## 2026-12-02 — Feature plan for F1: Close a group
+
+**Tool:** Claude Code
+
+**Prompt (short version):** Write the feature plan for F1 "Close a group" in `docs/final/feature-plan.md` using the given outline: Part A summary, the files to change, FR/NFR requirements with Given/When/Then, and the design (DB field, tRPC API and closed check, UI and strings, a sequence diagram, a testing plan). Create `design/final/sequence.puml`. No code, schema or migration changes, no branches or commits.
+
+**Summary:** I read the expense and group procedures, `lib/api.ts`, the group layout, `delete-group-notice.tsx` and the Jest setup. Then I wrote a plan that copies the existing soft-delete pattern (`deleteAt`, `scheduleGroupDeletion`/`restoreGroup`, `DeleteGroupNotice`):
+- a nullable `closedAt` field (migration `add_group_closed_at`)
+- `groups.close` and `groups.reopen` procedures
+- an `assertGroupOpen` check in `lib/api.ts` that returns `PRECONDITION_FAILED`
+- a banner that shows on every group tab
+
+While reading the code I found that the recurring-expense job (`createRecurringExpenses`) creates expenses without going through `createExpense`, so it needs its own closed-group filter. I also created `design/final/sequence.puml` for closing a group and for a rejected add-expense, and recorded the baseline of 510 passing Jest tests.
+
+## 2026-12-02 — Revise the feature plan after review
+
+**Tool:** Claude Code
+
+**Prompt (short version):** Update `docs/final/feature-plan.md` (plan only, no code, schema, migration or Part A diagram changes, no commit). Apply the accepted review changes: expense ownership, participant removal while closed, the race wording, transactions, BalancesAndReimbursements, the error toasts, new tests, and listing `sequence.puml`. Narrow NFR-01 to `npm test`, `check-types` and `lint`, and add an idempotent `seed:demo` script that leaves the "final-demo" group closed. Keep it to 2–3 pages, update `sequence.puml` if needed, and log the review.
+
+**Review.** Reviewer: GitHub Copilot Chat (default model). Its suggestions (paraphrased) and the decision on each:
+1. `updateExpense`/`deleteExpense` should check that the expense belongs to the requested group before the closed check. — **Accepted.**
+2. Removing a participant through `updateGroup` cascades to expenses, which bypasses the closed lock. — **Accepted** (closed groups only).
+3. The check-then-write race lets a request slip through while the group is closing. — **Accepted as a wording change only**: still out of scope, and FR-03 now allows requests that already passed the check to finish.
+4. Run `closeGroup`/`reopenGroup` and their activity insert in one transaction. — **Accepted.**
+5. The file table is missing `BalancesAndReimbursements`, which renders `ReimbursementList`. — **Accepted.**
+6. Say how the create, edit and delete callbacks handle the error. — **Accepted.**
+7. Add tests for the new checks and an automated test for the recurring catch-up. — **Partially accepted**: unit tests added for 1 and 2; the recurring catch-up stays a manual check.
+8. (a) List `design/final/sequence.puml` in the file table. — **Accepted.** (b) Update the Part A diagrams for the new feature. — **Rejected**: Part A diagrams only the existing system.
+
+My own review added: NFR-01 now promises only `npm test`, `npm run check-types` and `npm run lint` (no Playwright). A `seed:demo` script and `src/scripts/seed-demo.ts` were added; `.devcontainer/post-create.sh` runs it on every new Codespace, so it must be idempotent and must never fail on a fresh database.
+
+**Summary:** I updated the plan:
+- `getExpense` ignores its `groupId` argument, so update and delete now check that the expense belongs to the group, then check that group's closed state, before logging anything.
+- `updateGroup` refuses to remove participants with expenses while a group is closed.
+- Close and reopen each run in one `$transaction`.
+- The demo seed uses `pg` directly, like `perf/seed.ts`, because the generated Prisma 7 client can't be loaded from tsx.
+
+The testing plan is now U1–U9. I also updated `sequence.puml` part (a) to show the transaction. A script confirmed its structure, but it couldn't be rendered because Java isn't available.
+
+## 2026-12-02 — Tighten the feature plan
+**Tool:** Claude Code. I shortened `docs/final/feature-plan.md` from about 2,550 to 2,100 words (about 1,865 not counting table and diagram symbols). The trims were in Section 1, the request trace, the other-ways list, out of scope, the UI sketch and repeated wording. FRs, NFR-01, file table rows, API rules, seed rules and U1–U9 are unchanged.
