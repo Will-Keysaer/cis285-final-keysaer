@@ -68,6 +68,7 @@
 - An API for other clients; closing automatically.
 - Closed state in the recent-groups list; translations for other locales.
 - One transaction for the closed check and the expense write (the race allowed in FR-03).
+- Other open tabs don't update live; a tab shows the closed/open state as of its last load until it is refreshed. The server always enforces the current state.
 
 ## 4. Design
 
@@ -114,7 +115,7 @@ Expenses                                 [Export]  (no +)
 **Demo seed.** `npm run seed:demo` runs `src/scripts/seed-demo.ts`. `.devcontainer/post-create.sh` (with `set -e`) runs it on **every new Codespace** after `npm ci` has applied all migrations, so it must be **idempotent** and must **never fail on a fresh database**:
 - **Connection.** It uses `pg` directly with `dotenv` (`POSTGRES_URL_NON_POOLING ?? POSTGRES_PRISMA_URL`), like `perf/seed.ts`, because the generated Prisma 7 client cannot be loaded from tsx.
 - **One transaction.** It deletes the group with `id = 'final-demo'` if present (the cascade removes its participants, expenses and activities). It then inserts the group with fixed ids: 3 participants and about 4 non-recurring expenses, using category 0, which the migrations always create. It sets `closedAt = now()`, so the banner shows immediately.
-- **Errors** roll back and exit non-zero with a clear message. Running it twice leaves exactly one demo group.
+- **Errors** roll back, print a clear message ("seed:demo FAILED … run: npm run seed:demo") and **exit 0**. `post-create.sh` runs under `set -e`, and a failed `postCreateCommand` stops the dev container lifecycle before `postAttachCommand` runs `npm run dev`. A missing demo group must never stop the app from starting. Running it twice leaves exactly one demo group.
 
 **Testing plan.** Unit tests go in `src/lib/api.test.ts` with `./prisma` mocked, and `$transaction` calling its callback with a mocked `tx`.
 
@@ -136,3 +137,32 @@ Manual checks:
 - **FR-04:** all six tabs show the banner; "+", the receipt button and "Mark as paid" are hidden.
 - **Seed:** run `npm run seed:demo` twice → one closed "final-demo" group with 3 participants.
 - **NFR-01:** `npm test`, `npm run check-types`, `npm run lint`.
+
+## 5. Test results
+
+Run on 2026-12-02 in the Codespace. Jest runs two projects, so each unit test runs twice: `npm test` went from 42 suites / 510 tests (baseline) to **42 suites / 540 tests, all passing** (15 new tests × 2). "Manual" rows are the browser checks from §4. They were run by hand on `/groups/final-demo` after implementation. Participant removal and recurring expenses while closed are covered by unit tests (U6, U8), not by manual checks.
+
+| Requirement | Test | Result |
+|---|---|---|
+| FR-01 Close a group | U1 `closeGroup`: guard `closedAt: null`, `CLOSE_GROUP` written with `tx` in the same transaction | Pass |
+| FR-01 | U1 `closeGroup` on an already-closed group → `PRECONDITION_FAILED`, no activity | Pass |
+| FR-01 | U1 `closeGroup` on an unknown group → `NOT_FOUND` | Pass |
+| FR-01 | Manual: close from Settings with confirmation brings the banner back, the button changes to "Reopen group", and Activity shows "Group closed by" | Pass |
+| FR-02 Reopen a group | U2 `reopenGroup`: guard `closedAt: { not: null }` → `null`, `REOPEN_GROUP` in the same transaction | Pass |
+| FR-02 | U2 `reopenGroup` on an open group → `PRECONDITION_FAILED`, no activity | Pass |
+| FR-02 | Manual: reopen from the banner removes the banner, expenses can be added again, and Activity shows "Group reopened by" | Pass |
+| FR-03 Server rejects changes | U3 `createExpense` on a closed group → `PRECONDITION_FAILED`, no activity or expense written | Pass |
+| FR-03 | U4 `updateExpense` / `deleteExpense` on a closed group → `PRECONDITION_FAILED`, nothing written | Pass |
+| FR-03 | U5 `updateExpense` / `deleteExpense` with another group's expense → `NOT_FOUND`, nothing written | Pass |
+| FR-03 | U6 `updateGroup` dropping a participant with expenses on a closed group → `PRECONDITION_FAILED`, no `group.update` | Pass |
+| FR-03 | U8 `getGroupExpenses`: recurring-link query filters `currentFrameExpense.group.closedAt: null` | Pass |
+| FR-03 | U9 `appRouter.createCaller().groups.expenses.create` on a closed group → `PRECONDITION_FAILED` with the FR-03 message | Pass |
+| FR-03 | Manual (stale tab): saving a new expense after the group was closed shows the error toast, and the expense is not in the expense list or Activity after a refresh. Editing and deleting an expense while closed also show the toast and change nothing. | Pass |
+| FR-04 Closed banner | Manual: the Closed banner with the date appears on all six tabs; "+", the receipt button and "Mark as paid" are hidden | Pass |
+| NFR-01 No regressions | U6 `updateGroup` on an open group still runs `group.update` (no extra check) | Pass |
+| NFR-01 | U7 `createExpense` on an open group still logs and creates the expense | Pass |
+| NFR-01 | `npm test`: 42 suites / 540 tests | Pass |
+| NFR-01 | `npm run check-types` (`tsc --noEmit`) | Pass (no errors) |
+| NFR-01 | `npm run lint` (oxlint) | Pass (exit 0; 21 warnings, all in files the feature did not change or in unchanged code) |
+| Demo seed (§4) | `npm run seed:demo` twice → exactly one `final-demo` group, closed, 3 participants, 4 expenses (category 0) | Pass |
+| Demo seed (§4) | `npm run seed:demo` with an unreachable database under `set -e` → clear error, exit 0, caller continues | Pass |

@@ -1,6 +1,7 @@
 'use client'
 
 import { DeleteGroupNotice } from '@/app/groups/[groupId]/delete-group-notice'
+import { GroupClosedNotice } from '@/app/groups/[groupId]/group-closed-notice'
 import { useToast } from '@/components/ui/use-toast'
 import { trpc } from '@/trpc/client'
 import { useTranslations } from 'next-intl'
@@ -44,6 +45,7 @@ export function GroupLayoutClient({
     <CurrentGroupProvider {...props}>
       <GroupHeader />
       <DeleteGroupNotice />
+      <GroupClosedNotice />
       {children}
       <SaveGroupLocally />
     </CurrentGroupProvider>

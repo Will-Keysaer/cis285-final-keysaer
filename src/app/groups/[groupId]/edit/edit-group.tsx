@@ -4,6 +4,7 @@ import { GroupForm } from '@/components/group-form'
 import { RuntimeFeatureFlags } from '@/lib/featureFlags'
 import { trpc } from '@/trpc/client'
 import { useCurrentGroup } from '../current-group-context'
+import { CloseGroupButton } from './close-group-button'
 
 export const EditGroup = ({
   runtimeFeatureFlags,
@@ -18,14 +19,17 @@ export const EditGroup = ({
   if (isLoading) return <></>
 
   return (
-    <GroupForm
-      group={data?.group}
-      onSubmit={async (groupFormValues, participantId) => {
-        await mutateAsync({ groupId, participantId, groupFormValues })
-        await utils.groups.invalidate()
-      }}
-      protectedParticipantIds={data?.participantsWithExpenses}
-      enableGroupDeletion={runtimeFeatureFlags.enableGroupDeletion}
-    />
+    <>
+      <GroupForm
+        group={data?.group}
+        onSubmit={async (groupFormValues, participantId) => {
+          await mutateAsync({ groupId, participantId, groupFormValues })
+          await utils.groups.invalidate()
+        }}
+        protectedParticipantIds={data?.participantsWithExpenses}
+        enableGroupDeletion={runtimeFeatureFlags.enableGroupDeletion}
+      />
+      <CloseGroupButton />
+    </>
   )
 }

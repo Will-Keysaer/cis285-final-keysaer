@@ -24,6 +24,9 @@ model Group {
   activities   Activity[]
   createdAt    DateTime      @default(now())
   deleteAt     DateTime?
+  // Set while the group is closed: its expenses can no longer be added,
+  // edited or deleted until it is reopened. Null means open.
+  closedAt     DateTime?
 }
 
 model Participant {
@@ -140,4 +143,6 @@ enum ActivityType {
   DELETE_EXPENSE
   SCHEDULE_GROUP_DELETION
   RESTORE_GROUP
+  CLOSE_GROUP
+  REOPEN_GROUP
 }

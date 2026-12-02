@@ -1,14 +1,47 @@
-import { getGroupExpenses, updateExpense } from './api'
+import { appRouter } from '@/trpc/routers/_app'
+import { TRPCError } from '@trpc/server'
+import {
+  closeGroup,
+  createExpense,
+  deleteExpense,
+  getGroupExpenses,
+  GROUP_CLOSED_MESSAGE,
+  reopenGroup,
+  updateExpense,
+  updateGroup,
+} from './api'
 import { prisma } from './prisma'
-import { ExpenseFormValues } from './schemas'
+import { ExpenseFormValues, GroupFormValues } from './schemas'
 
 jest.mock('./prisma', () => ({
   prisma: {
     $transaction: jest.fn(),
     activity: { create: jest.fn() },
-    expense: { findMany: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
-    group: { findUnique: jest.fn() },
+    expense: {
+      count: jest.fn(),
+      create: jest.fn(),
+      delete: jest.fn(),
+      findMany: jest.fn(),
+      findUnique: jest.fn(),
+      update: jest.fn(),
+    },
+    group: {
+      findUnique: jest.fn(),
+      update: jest.fn(),
+      updateMany: jest.fn(),
+    },
     recurringExpenseLink: { findMany: jest.fn() },
+  },
+}))
+
+// superjson is ESM-only and cannot be loaded by Jest. `createCaller` (U9)
+// skips serialization, so the transformer only needs to exist.
+jest.mock('superjson', () => ({
+  __esModule: true,
+  default: {
+    serialize: (v: unknown) => ({ json: v }),
+    deserialize: ({ json }: { json: unknown }) => json,
+    registerCustom: () => {},
   },
 }))
 
@@ -314,5 +347,271 @@ describe('updateExpense', () => {
       nextExpenseDate: new Date(Date.UTC(2025, 0, 22)),
       anchorDay: null,
     })
+  })
+})
+
+describe('closing a group', () => {
+  const openGroup = {
+    id: 'group-1',
+    closedAt: null,
+    participants: [{ id: 'participant-1' }, { id: 'participant-2' }],
+  }
+  const closedGroup = {
+    ...openGroup,
+    closedAt: new Date(Date.UTC(2026, 11, 1)),
+  }
+
+  const expenseValues = {
+    expenseDate: new Date(Date.UTC(2026, 10, 20)),
+    title: 'Dinner',
+    category: 0,
+    amount: 3000,
+    paidBy: 'participant-1',
+    paidFor: [{ participant: 'participant-1', shares: 1 }],
+    splitMode: 'EVENLY',
+    isReimbursement: false,
+    documents: [],
+    recurrenceRule: 'NONE',
+  } as unknown as ExpenseFormValues
+
+  const existingExpense = {
+    id: 'expense-1',
+    groupId: 'group-1',
+    title: 'Dinner',
+    expenseDate: expenseValues.expenseDate,
+    recurrenceRule: 'NONE',
+    paidFor: [{ expenseId: 'expense-1', participantId: 'participant-1' }],
+    documents: [],
+    recurringExpenseLink: null,
+  }
+
+  // A transaction client whose calls are recorded separately from `prisma`,
+  // so the tests can tell what ran inside the transaction.
+  function mockTransaction(count: number, groupExists = true) {
+    const tx = {
+      group: {
+        updateMany: jest.fn().mockResolvedValue({ count }),
+        findUnique: jest
+          .fn()
+          .mockResolvedValue(groupExists ? { id: 'group-1' } : null),
+      },
+      activity: { create: jest.fn() },
+    }
+    jest
+      .mocked(prisma.$transaction)
+      .mockImplementation((async (callback: (tx: unknown) => unknown) =>
+        callback(tx)) as never)
+    return tx
+  }
+
+  const preconditionFailed = expect.objectContaining({
+    code: 'PRECONDITION_FAILED',
+  })
+
+  beforeEach(() => jest.clearAllMocks())
+
+  describe('closeGroup (U1)', () => {
+    it('sets closedAt only on an open group and logs CLOSE_GROUP in the same transaction', async () => {
+      const tx = mockTransaction(1)
+
+      await closeGroup('group-1', 'participant-1')
+
+      expect(tx.group.updateMany).toHaveBeenCalledWith({
+        where: { id: 'group-1', closedAt: null },
+        data: { closedAt: expect.any(Date) },
+      })
+      expect(tx.activity.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          groupId: 'group-1',
+          activityType: 'CLOSE_GROUP',
+          participantId: 'participant-1',
+        }),
+      })
+      expect(prisma.activity.create).not.toHaveBeenCalled()
+    })
+
+    it('rejects a group that is already closed and logs nothing', async () => {
+      const tx = mockTransaction(0)
+
+      await expect(closeGroup('group-1')).rejects.toThrow(preconditionFailed)
+      expect(tx.activity.create).not.toHaveBeenCalled()
+    })
+
+    it('reports an unknown group as NOT_FOUND', async () => {
+      mockTransaction(0, false)
+
+      await expect(closeGroup('missing')).rejects.toThrow(
+        expect.objectContaining({ code: 'NOT_FOUND' }),
+      )
+    })
+  })
+
+  describe('reopenGroup (U2)', () => {
+    it('clears closedAt only on a closed group and logs REOPEN_GROUP in the same transaction', async () => {
+      const tx = mockTransaction(1)
+
+      await reopenGroup('group-1')
+
+      expect(tx.group.updateMany).toHaveBeenCalledWith({
+        where: { id: 'group-1', closedAt: { not: null } },
+        data: { closedAt: null },
+      })
+      expect(tx.activity.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ activityType: 'REOPEN_GROUP' }),
+      })
+    })
+
+    it('rejects a group that is already open and logs nothing', async () => {
+      const tx = mockTransaction(0)
+
+      await expect(reopenGroup('group-1')).rejects.toThrow(preconditionFailed)
+      expect(tx.activity.create).not.toHaveBeenCalled()
+    })
+  })
+
+  it('createExpense on a closed group writes nothing (U3)', async () => {
+    jest.mocked(prisma.group.findUnique).mockResolvedValue(closedGroup as never)
+
+    await expect(createExpense(expenseValues, 'group-1')).rejects.toThrow(
+      new TRPCError({
+        code: 'PRECONDITION_FAILED',
+        message: GROUP_CLOSED_MESSAGE,
+      }),
+    )
+    expect(prisma.activity.create).not.toHaveBeenCalled()
+    expect(prisma.expense.create).not.toHaveBeenCalled()
+  })
+
+  describe('updateExpense and deleteExpense on a closed group (U4)', () => {
+    beforeEach(() => {
+      jest
+        .mocked(prisma.group.findUnique)
+        .mockResolvedValue(closedGroup as never)
+      jest
+        .mocked(prisma.expense.findUnique)
+        .mockResolvedValue(existingExpense as never)
+    })
+
+    it('updateExpense writes nothing', async () => {
+      await expect(
+        updateExpense('group-1', 'expense-1', expenseValues),
+      ).rejects.toThrow(preconditionFailed)
+      expect(prisma.activity.create).not.toHaveBeenCalled()
+      expect(prisma.expense.update).not.toHaveBeenCalled()
+    })
+
+    it('deleteExpense writes nothing', async () => {
+      await expect(deleteExpense('group-1', 'expense-1')).rejects.toThrow(
+        preconditionFailed,
+      )
+      expect(prisma.activity.create).not.toHaveBeenCalled()
+      expect(prisma.expense.delete).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('an expense from another group (U5)', () => {
+    beforeEach(() => {
+      jest.mocked(prisma.group.findUnique).mockResolvedValue(openGroup as never)
+      jest
+        .mocked(prisma.expense.findUnique)
+        .mockResolvedValue({ ...existingExpense, groupId: 'group-2' } as never)
+    })
+
+    it.each([
+      [
+        'updateExpense',
+        () => updateExpense('group-1', 'expense-1', expenseValues),
+      ],
+      ['deleteExpense', () => deleteExpense('group-1', 'expense-1')],
+    ])('%s rejects it as NOT_FOUND and writes nothing', async (_, call) => {
+      await expect(call()).rejects.toThrow(
+        expect.objectContaining({ code: 'NOT_FOUND' }),
+      )
+      expect(prisma.activity.create).not.toHaveBeenCalled()
+      expect(prisma.expense.update).not.toHaveBeenCalled()
+      expect(prisma.expense.delete).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('updateGroup removing a participant with expenses (U6)', () => {
+    // Keeps participant-1 and drops participant-2.
+    const groupValues = {
+      name: 'Trip',
+      currency: '$',
+      currencyCode: 'USD',
+      participants: [{ id: 'participant-1', name: 'Ann' }],
+    } as GroupFormValues
+
+    beforeEach(() => jest.mocked(prisma.expense.count).mockResolvedValue(2))
+
+    it('is rejected on a closed group', async () => {
+      jest
+        .mocked(prisma.group.findUnique)
+        .mockResolvedValue(closedGroup as never)
+
+      await expect(updateGroup('group-1', groupValues)).rejects.toThrow(
+        preconditionFailed,
+      )
+      expect(prisma.expense.count).toHaveBeenCalledWith({
+        where: expect.objectContaining({ groupId: 'group-1' }),
+      })
+      expect(prisma.activity.create).not.toHaveBeenCalled()
+      expect(prisma.group.update).not.toHaveBeenCalled()
+    })
+
+    it('still works on an open group', async () => {
+      jest.mocked(prisma.group.findUnique).mockResolvedValue(openGroup as never)
+
+      await updateGroup('group-1', groupValues)
+
+      expect(prisma.expense.count).not.toHaveBeenCalled()
+      expect(prisma.group.update).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  it('createExpense on an open group still creates the expense (U7)', async () => {
+    jest.mocked(prisma.group.findUnique).mockResolvedValue(openGroup as never)
+
+    await createExpense(expenseValues, 'group-1')
+
+    expect(prisma.activity.create).toHaveBeenCalledTimes(1)
+    expect(prisma.expense.create).toHaveBeenCalledTimes(1)
+  })
+
+  it('creates no recurring occurrences for closed groups (U8)', async () => {
+    jest.mocked(prisma.recurringExpenseLink.findMany).mockResolvedValue([])
+    jest.mocked(prisma.expense.findMany).mockResolvedValue([])
+
+    await getGroupExpenses('group-1')
+
+    expect(prisma.recurringExpenseLink.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          currentFrameExpense: { group: { closedAt: null } },
+        }),
+      }),
+    )
+  })
+
+  it('groups.expenses.create rejects a closed group with PRECONDITION_FAILED (U9)', async () => {
+    jest.mocked(prisma.group.findUnique).mockResolvedValue(closedGroup as never)
+    const caller = appRouter.createCaller({})
+
+    await expect(
+      caller.groups.expenses.create({
+        groupId: 'group-1',
+        expenseFormValues: {
+          ...expenseValues,
+          originalCurrency: null,
+          saveDefaultSplittingOptions: false,
+        },
+      }),
+    ).rejects.toThrow(
+      expect.objectContaining({
+        code: 'PRECONDITION_FAILED',
+        message: GROUP_CLOSED_MESSAGE,
+      }),
+    )
+    expect(prisma.expense.create).not.toHaveBeenCalled()
   })
 })

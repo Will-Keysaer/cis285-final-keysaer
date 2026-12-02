@@ -61,3 +61,26 @@ The testing plan is now U1–U9. I also updated `sequence.puml` part (a) to show
 
 ## 2026-12-02 — Tighten the feature plan
 **Tool:** Claude Code. I shortened `docs/final/feature-plan.md` from about 2,550 to 2,100 words (about 1,865 not counting table and diagram symbols). The trims were in Section 1, the request trace, the other-ways list, out of scope, the UI sketch and repeated wording. FRs, NFR-01, file table rows, API rules, seed rules and U1–U9 are unchanged.
+
+## 2026-12-02 — Implement F1 "Close a group" (review and complete an interrupted draft)
+
+**Tool:** Claude Code
+
+**How this step started (honest note):** An earlier Claude Code session began implementing the plan from the one-word prompt **"continue"**, with no further instructions, and was interrupted partway. It left uncommitted changes, including the migration `20261202190532_add_group_closed_at`, which it had already applied to the local database. This session treated that work as a draft. It reviewed every change against `docs/final/feature-plan.md`, kept what was correct, and fixed or finished the rest.
+
+**Prompt (short version):** Review the draft against the plan and finish the feature as planned (tRPC + zod, shadcn/ui, strings in `messages/en-US.json`). First run `npx prisma migrate status` and report it. Never reset the DB or edit applied or old migrations, and don't touch `.devcontainer/`. Write at least 3 Jest tests and add an idempotent `seed:demo` (`final-demo`, 3 participants, closed). Make the seed exit 0 with a clear error if a failure would block app startup. Run the seed twice, then `npm test`, `check-types` and `lint`. Add a Test results table to the plan. No branches or commits.
+
+**Migration:** `prisma migrate status` reported "Database schema is up to date!". `_prisma_migrations` showed `add_group_closed_at` finished and not rolled back. Its SQL (`closedAt TIMESTAMP(3)` plus `CLOSE_GROUP`/`REOPEN_GROUP`) matches the plan, so it was kept unchanged and no new migration was needed.
+
+**Review of the draft:** It was correct and kept for the schema, `assertGroupOpen`, the expense-ownership check, the closed-only participant check in `updateGroup`, the transactional `closeGroup`/`reopenGroup` (with `logActivity(…, tx)`), the recurring filter, the `close`/`reopen` procedures, the banner, the Settings card, the hidden buttons, the toasts, the activity strings and tests U1–U9. The draft adds a few UI strings beyond the plan's list (`closedDescription`, `cancel` and an `ErrorToast` for the Settings card). These were kept.
+
+**Fixed or finished in this session:**
+- `src/scripts/seed-demo.ts` exited 1 on error. `post-create.sh` runs under `set -e`, and a failed `postCreateCommand` stops the dev container lifecycle before `postAttachCommand` (`npm run dev`), so a seed failure would have stopped the app from starting. It now prints a clear "seed:demo FAILED … run: npm run seed:demo" message and exits 0. The plan's Demo seed section was updated to match.
+- The seed used categories 8, 9 and 32. It now uses only category 0, as the plan says.
+- Added the README grader note from the plan's file table. The draft hadn't written it.
+- Added §5 "Test results" to the plan.
+
+**Results (all run in this session):** `npm test` showed 42 suites and 540 tests passing (baseline 510, plus 15 new tests × 2 Jest projects). `check-types` passed. `lint` exited 0, with 21 warnings that were already in the code before this feature. Running `seed:demo` twice left exactly one `final-demo` group, closed, with 3 participants and 4 expenses. With an unreachable DB, the seed printed the error and exited 0. The manual browser checks for FR-01, FR-02, FR-03 and FR-04 were **not** run in this session.
+
+## 2026-12-02 — Record manual browser checks
+**Tool:** Claude Code. Recorded my manual checks on `/groups/final-demo` (FR-01–FR-04: all Pass) in the plan's Test results table and added the "other tabs don't update live" limitation to Out of scope.

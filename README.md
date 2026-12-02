@@ -1,5 +1,7 @@
 # CIS 285 Final Project Starter (Spliit)
 
+> **Grader note (feature F1: Close a group).** The demo group `final-demo` ("Ski trip 2026", created by `npm run seed:demo`) **starts closed**, so the "Closed" banner shows right away and the "+", receipt and "Mark as paid" buttons are hidden. Click **Reopen group** on the banner (or in Settings) to add, edit or delete expenses again; close it again from **Settings → Close group**. Plan: `docs/final/feature-plan.md`.
+
 This repository is the **starter template** for the CIS 285 Software Engineering Tools final project at the University of Michigan–Dearborn. It contains [Spliit](https://github.com/spliit-app/spliit) (MIT License, by Sebastien Castiel and contributors), copied from upstream commit [`f293974`](https://github.com/spliit-app/spliit/commit/f293974bb3f0da063c1ced76a4abeb48eddee1e3) (Nov 12, 2026), plus a dev container set up for GitHub Codespaces.
 
 ## Students: getting started
