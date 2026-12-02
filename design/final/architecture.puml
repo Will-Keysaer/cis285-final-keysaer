@@ -1,0 +1,88 @@
+@startuml architecture
+' Layered component diagram of the EXISTING Spliit system.
+' Simplified: related files are grouped into one box, and arrows run mainly
+' between layers. The bold blue arrows trace the "add an expense" path.
+
+title Spliit - Layered Architecture
+
+skinparam componentStyle uml2
+skinparam packageStyle rectangle
+skinparam shadowing false
+skinparam nodesep 40
+skinparam ranksep 50
+skinparam ArrowFontSize 11
+
+top to bottom direction
+
+' ===================================================================== Layers
+node "Web Browser" as browser
+
+package "Presentation - Next.js App Router (src/app/, src/components/)" as presentation {
+  component "Expense form\ngroups/[groupId]/expenses/\ncreate-expense-form.tsx,\nedit-expense-form.tsx, expense-form.tsx" as expenseForm
+  component "Group pages\ngroups/[groupId]/ expenses list,\nbalances, stats, activity, edit" as groupPages
+  component "Home & group list\napp/page.tsx, groups/page.tsx,\ngroups/create/" as homePages
+  component "Shared UI components\nsrc/components/\n(group-form, selectors, ui/*)" as sharedUi
+}
+
+package "tRPC API (src/trpc/)" as apiLayer {
+  component "/api/trpc route handler\napp/api/trpc/[trpc]/route.ts" as trpcRoute
+  component "Router setup\nrouters/_app.ts (appRouter)\ninit.ts (baseProcedure, superjson)" as appRouter
+  package "src/trpc/routers/" as routers {
+    component "groups/expenses router\nlist, get, create, update, delete" as expensesRouter
+    component "groups router\nget, getDetails, list,\ncreate, update, delete, restore" as groupsRouter
+    component "groups/balances + groups/stats\nbalances: list, forUser\nstats: overview, month-, category-expenses" as calcRouters
+    component "activities + categories\nactivities.list, categories.list" as otherRouters
+  }
+}
+
+package "Shared logic (src/lib/)" as libLayer {
+  component "lib/api.ts\ndata access: createExpense,\ngetGroupExpenses, createGroup,\nlogActivity, ..." as libApi
+  component "lib/schemas.ts\nzod: expenseFormSchema,\ngroupFormSchema\n(also used by expense-form.tsx)" as schemas
+  component "Calculations\nlib/balances.ts, totals.ts,\nshares.ts, currency.ts" as calc
+  component "lib/openai.ts\n(called from server actions)" as openaiLib
+}
+
+component "Prisma Client\nlib/prisma.ts (singleton + PrismaPg)\nsrc/generated/prisma/" as prismaClient
+
+database "PostgreSQL" as postgres
+
+' ===================================================================== Side box
+package "External services" as external {
+  cloud "S3 storage\n(receipt images)" as s3
+  cloud "OpenAI API" as openaiApi
+}
+
+' ===================================================================== Arrows (15)
+browser -down-> presentation : renders pages\n(SSR + client JS)
+browser -right-> s3 : upload images\n(presigned via /api/s3-upload)
+
+expenseForm -[#1f5fbf,bold]-> trpcRoute : trpc.groups.expenses.create\n(useMutation)
+groupPages -down-> trpcRoute : tRPC useQuery / useMutation\n(HTTP batch, superjson)
+groupPages .down.> calc : client-side\ncalcs
+expenseForm .down.> openaiLib : server actions\n(receipt scan, category guess)
+
+trpcRoute -[#1f5fbf,bold]-> appRouter : dispatch procedure
+appRouter -[#1f5fbf,bold]-> routers : mounts routers
+
+expensesRouter -down-> schemas : zod validation
+expensesRouter -[#1f5fbf,bold]-> libApi : createExpense()
+routers -down-> libApi : data-access calls
+calcRouters -down-> calc : compute balances / stats
+
+libApi -[#1f5fbf,bold]-> prismaClient : Prisma queries
+prismaClient -[#1f5fbf,bold]-> postgres : SQL (pg adapter)
+
+openaiLib -right-> openaiApi : chat/vision API
+
+' ===================================================================== Notes
+legend bottom left
+  <color:#1f5fbf>**Bold blue**</color> = "add an expense" path:
+  expense form -> expenses.create
+  -> api.ts createExpense
+  -> Prisma -> PostgreSQL
+  Dotted = bypasses tRPC.
+  Not shown: CSV/JSON export,
+  cron purge, health checks.
+endlegend
+
+@enduml
