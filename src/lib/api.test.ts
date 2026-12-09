@@ -34,6 +34,13 @@ jest.mock('./prisma', () => ({
   },
 }))
 
+// Importing appRouter (U9) loads delete.procedure.ts -> featureFlags.ts ->
+// env.ts, whose envSchema.parse(process.env) throws when POSTGRES_* are unset
+// (as in CI, which has no .env). No code path in these tests reads `env`, so
+// an empty object is enough and keeps them independent of the environment.
+// './env' is the same module featureFlags.ts imports.
+jest.mock('./env', () => ({ env: {} }))
+
 // superjson is ESM-only and cannot be loaded by Jest. `createCaller` (U9)
 // skips serialization, so the transformer only needs to exist.
 jest.mock('superjson', () => ({

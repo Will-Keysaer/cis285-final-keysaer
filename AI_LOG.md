@@ -84,3 +84,6 @@ The testing plan is now U1–U9. I also updated `sequence.puml` part (a) to show
 
 ## 2026-12-02 — Record manual browser checks
 **Tool:** Claude Code. Recorded my manual checks on `/groups/final-demo` (FR-01–FR-04: all Pass) in the plan's Test results table and added the "other tabs don't update live" limitation to Out of scope.
+
+## 2026-12-09 — Fix CI failure in api.test.ts
+**Tool:** Claude Code. CI (no `.env`) failed because importing `appRouter` for U9 loaded `env.ts`, whose `envSchema.parse` throws without `POSTGRES_*`. I reproduced it by moving `.env` aside, fixed it with `jest.mock('./env')` in `src/lib/api.test.ts` (U9 unchanged), and confirmed 42 suites / 540 tests pass with and without `.env`; `check-types` and `lint` pass.
