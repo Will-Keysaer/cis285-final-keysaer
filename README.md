@@ -21,7 +21,7 @@ To reset the demo group, run `npm run seed:demo`. To run the tests: `npm test`, 
 - Feature plan, requirements and test results: [docs/final/feature-plan.md](docs/final/feature-plan.md)
 - Diagrams: [architecture](design/final/architecture.puml), [data model](design/final/data-model.puml), [sequence](design/final/sequence.puml)
 - AI usage log: [AI_LOG.md](AI_LOG.md)
-- Pull request: PR_LINK
+- Pull request: [#1](https://github.com/Will-Keysaer/cis285-final-keysaer/pull/1)
 
 ## Credit
 
