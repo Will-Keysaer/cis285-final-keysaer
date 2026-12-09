@@ -1,6 +1,34 @@
-# CIS 285 Final Project Starter (Spliit)
+# CIS 285 Final Project
 
-> **Grader note (feature F1: Close a group).** The demo group `final-demo` ("Ski trip 2026", created by `npm run seed:demo`) **starts closed**, so the "Closed" banner shows right away and the "+", receipt and "Mark as paid" buttons are hidden. Click **Reopen group** on the banner (or in Settings) to add, edit or delete expenses again; close it again from **Settings → Close group**. Plan: `docs/final/feature-plan.md`.
+**Student:** Will Keysaer
+**Feature:** F1 – Close a group
+
+While a group is closed, the server rejects any new, edited or deleted expense (and removing participants who have expenses), the group pages show a "Closed" banner, and the add-expense buttons are hidden. A group can be closed from **Settings** and reopened from the banner or Settings. Close and reopen are recorded in the group's Activity.
+
+## How to try it
+
+1. Create a Codespace on `main` and wait for setup to finish (about 5–10 minutes). Setup applies the migrations and runs `npm run seed:demo`, which creates the demo group.
+2. Open **port 3000** from the **Ports** tab. The first page load can take up to a minute.
+3. Add **`/groups/final-demo`** to the end of the URL (for example `https://…-3000.app.github.dev/groups/final-demo`). The demo group does not appear in the Groups list until you have visited it.
+4. The demo group opens **closed**: you will see the Closed banner and no "+" button.
+5. Click **Reopen group**, add an expense, then go to **Settings → Close group** to close it again.
+6. To see the server reject a change: with the group open, start creating an expense in a second tab, close the group in the first tab, then click **Save** in the second tab. An error appears and nothing is saved.
+
+To reset the demo group, run `npm run seed:demo`. To run the tests: `npm test`, `npm run check-types`, `npm run lint`.
+
+## Project documents
+
+- Feature plan, requirements and test results: [docs/final/feature-plan.md](docs/final/feature-plan.md)
+- Diagrams: [architecture](design/final/architecture.puml), [data model](design/final/data-model.puml), [sequence](design/final/sequence.puml)
+- AI usage log: [AI_LOG.md](AI_LOG.md)
+- Pull request: PR_LINK
+
+## Credit
+
+This project is built on [Spliit](https://github.com/spliit-app/spliit), an open-source expense-sharing app by Sebastien Castiel and contributors, released under the MIT License (see [LICENSE](LICENSE)). The course starter README follows below.
+---
+
+# CIS 285 Final Project Starter (Spliit)
 
 This repository is the **starter template** for the CIS 285 Software Engineering Tools final project at the University of Michigan–Dearborn. It contains [Spliit](https://github.com/spliit-app/spliit) (MIT License, by Sebastien Castiel and contributors), copied from upstream commit [`f293974`](https://github.com/spliit-app/spliit/commit/f293974bb3f0da063c1ced76a4abeb48eddee1e3) (Nov 12, 2026), plus a dev container set up for GitHub Codespaces.
 
