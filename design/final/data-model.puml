@@ -1,0 +1,137 @@
+@startuml data-model
+' Class diagram of prisma/schema.prisma (PostgreSQL via Prisma).
+' Field types are the Prisma scalar types; "?" marks optional (nullable) fields.
+' Solid lines with multiplicities are declared @relation fields.
+' Dotted lines are plain String id columns with NO @relation / foreign key.
+
+title Spliit - Data Model (prisma/schema.prisma)
+
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+hide methods
+
+' ---------------------------------------------------------------- Models
+class Group {
+  + id : String <<PK>>
+  name : String
+  information : String? <<@db.Text>>
+  currency : String = "$"
+  currencyCode : String?
+  createdAt : DateTime = now()
+  deleteAt : DateTime?
+}
+
+class Participant {
+  + id : String <<PK>>
+  name : String
+  groupId : String <<FK Group, onDelete Cascade>>
+}
+
+class Category {
+  + id : Int <<PK, autoincrement>>
+  grouping : String
+  name : String
+}
+
+class Expense {
+  + id : String <<PK>>
+  groupId : String <<FK Group, onDelete Cascade>>
+  expenseDate : DateTime = CURRENT_DATE <<@db.Date>>
+  title : String
+  categoryId : Int = 0 <<FK Category>>
+  amount : Int
+  originalAmount : Int?
+  originalCurrency : String?
+  conversionRate : Decimal?
+  paidById : String <<FK Participant, onDelete Cascade>>
+  isReimbursement : Boolean = false
+  splitMode : SplitMode = EVENLY
+  createdAt : DateTime = now()
+  notes : String?
+  recurrenceRule : RecurrenceRule? = NONE
+  recurringExpenseLinkId : String? <<no relation>>
+}
+
+class ExpensePaidFor {
+  + expenseId : String <<PK, FK Expense, onDelete Cascade>>
+  + participantId : String <<PK, FK Participant, onDelete Cascade>>
+  shares : Int = 1
+}
+
+class ExpenseDocument {
+  + id : String <<PK>>
+  url : String
+  width : Int
+  height : Int
+  expenseId : String? <<FK Expense>>
+}
+
+class RecurringExpenseLink {
+  + id : String <<PK>>
+  groupId : String <<indexed, no relation>>
+  currentFrameExpenseId : String <<unique, FK Expense, onDelete Cascade>>
+  nextExpenseCreatedAt : DateTime?
+  nextExpenseDate : DateTime
+  anchorDay : Int?
+}
+
+class Activity {
+  + id : String <<PK>>
+  groupId : String <<FK Group, onDelete Cascade>>
+  time : DateTime = now()
+  activityType : ActivityType
+  participantId : String? <<no relation>>
+  expenseId : String? <<no relation>>
+  data : String?
+}
+
+' ---------------------------------------------------------------- Enums
+enum SplitMode {
+  EVENLY
+  BY_SHARES
+  BY_PERCENTAGE
+  BY_AMOUNT
+}
+
+enum RecurrenceRule {
+  NONE
+  DAILY
+  WEEKLY
+  MONTHLY
+  YEARLY
+}
+
+enum ActivityType {
+  UPDATE_GROUP
+  CREATE_EXPENSE
+  UPDATE_EXPENSE
+  DELETE_EXPENSE
+  SCHEDULE_GROUP_DELETION
+  RESTORE_GROUP
+}
+
+' ---------------------------------------------------------------- Relations
+Group "1" *-- "*" Participant : participants
+Group "1" *-- "*" Expense : expenses
+Group "1" *-- "*" Activity : activities
+
+Participant "1" -- "*" Expense : paidBy / expensesPaidBy
+Expense "1" *-- "*" ExpensePaidFor : paidFor
+Participant "1" -- "*" ExpensePaidFor : expensesPaidFor
+
+Category "0..1" -- "*" Expense : category / Expense
+Expense "0..1" o-- "*" ExpenseDocument : documents
+
+Expense "1" -- "0..1" RecurringExpenseLink : recurringExpenseLink /\ncurrentFrameExpense
+
+' Enum usage
+Expense ..> SplitMode : splitMode
+Expense ..> RecurrenceRule : recurrenceRule
+Activity ..> ActivityType : activityType
+
+' Logical references with no foreign key in the schema
+Activity ..> Participant : participantId\n(no FK)
+Activity ..> Expense : expenseId\n(no FK)
+RecurringExpenseLink ..> Group : groupId\n(no FK)
+
+@enduml

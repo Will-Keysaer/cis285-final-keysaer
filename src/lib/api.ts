@@ -1,6 +1,7 @@
 import {
   ActivityType,
   Expense,
+  Prisma,
   RecurrenceRule,
   RecurringExpenseLink,
 } from '@/generated/prisma/client'
@@ -8,9 +9,47 @@ import { prisma } from '@/lib/prisma'
 import { randomId } from '@/lib/random'
 import { nextRecurringDate, usesAnchorDay } from '@/lib/recurrence'
 import { ExpenseFormValues, GroupFormValues } from '@/lib/schemas'
+import { TRPCError } from '@trpc/server'
 
 // Re-exported for backwards compatibility with existing server-side importers.
 export { randomId }
+
+export const GROUP_CLOSED_MESSAGE =
+  'This group is closed. Reopen it to add, edit or delete expenses.'
+export const GROUP_CLOSED_PARTICIPANT_MESSAGE =
+  'This group is closed. Reopen it to remove participants who have expenses.'
+
+/**
+ * Throws `PRECONDITION_FAILED` if the group is closed. Call it before logging
+ * any activity or writing anything, so a rejected request leaves no trace.
+ */
+export function assertGroupOpen(group: { closedAt: Date | null }) {
+  if (group.closedAt) {
+    throw new TRPCError({
+      code: 'PRECONDITION_FAILED',
+      message: GROUP_CLOSED_MESSAGE,
+    })
+  }
+}
+
+/**
+ * Loads an expense and checks that it belongs to `groupId`, then checks that
+ * group is open. `getExpense` alone ignores its `groupId` argument, so without
+ * this an expense could be changed through another (open) group's id.
+ */
+async function getExpenseOfOpenGroup(groupId: string, expenseId: string) {
+  const expense = await getExpense(groupId, expenseId)
+  if (!expense || expense.groupId !== groupId) {
+    throw new TRPCError({
+      code: 'NOT_FOUND',
+      message: `Invalid expense ID: ${expenseId}`,
+    })
+  }
+  const group = await getGroup(groupId)
+  if (!group) throw new Error(`Invalid group ID: ${groupId}`)
+  assertGroupOpen(group)
+  return { expense, group }
+}
 
 export async function createGroup(groupFormValues: GroupFormValues) {
   return prisma.group.create({
@@ -44,6 +83,7 @@ export async function createExpense(
 ): Promise<Expense> {
   const group = await getGroup(groupId)
   if (!group) throw new Error(`Invalid group ID: ${groupId}`)
+  assertGroupOpen(group)
 
   for (const participant of [
     expenseFormValues.paidBy,
@@ -117,11 +157,14 @@ export async function deleteExpense(
   expenseId: string,
   participantId?: string,
 ) {
-  const existingExpense = await getExpense(groupId, expenseId)
+  const { expense: existingExpense } = await getExpenseOfOpenGroup(
+    groupId,
+    expenseId,
+  )
   await logActivity(groupId, ActivityType.DELETE_EXPENSE, {
     participantId,
     expenseId,
-    data: existingExpense?.title,
+    data: existingExpense.title,
   })
 
   await prisma.expense.delete({
@@ -174,6 +217,48 @@ export async function restoreGroup(groupId: string, participantId?: string) {
   await logActivity(groupId, ActivityType.RESTORE_GROUP, { participantId })
 }
 
+// Closing freezes a group's expenses until it is reopened. Each runs the
+// conditional update and its activity in one transaction: two concurrent
+// requests cannot both succeed, and a failure leaves no stray activity.
+export async function closeGroup(groupId: string, participantId?: string) {
+  await prisma.$transaction(async (tx) => {
+    const { count } = await tx.group.updateMany({
+      where: { id: groupId, closedAt: null },
+      data: { closedAt: new Date() },
+    })
+    if (count === 0) await throwGroupStateError(tx, groupId, 'closed')
+    await logActivity(groupId, ActivityType.CLOSE_GROUP, { participantId }, tx)
+  })
+}
+
+export async function reopenGroup(groupId: string, participantId?: string) {
+  await prisma.$transaction(async (tx) => {
+    const { count } = await tx.group.updateMany({
+      where: { id: groupId, closedAt: { not: null } },
+      data: { closedAt: null },
+    })
+    if (count === 0) await throwGroupStateError(tx, groupId, 'open')
+    await logActivity(groupId, ActivityType.REOPEN_GROUP, { participantId }, tx)
+  })
+}
+
+async function throwGroupStateError(
+  tx: Prisma.TransactionClient,
+  groupId: string,
+  state: 'closed' | 'open',
+): Promise<never> {
+  const group = await tx.group.findUnique({
+    where: { id: groupId },
+    select: { id: true },
+  })
+  if (!group)
+    throw new TRPCError({ code: 'NOT_FOUND', message: 'Invalid group ID' })
+  throw new TRPCError({
+    code: 'PRECONDITION_FAILED',
+    message: `Group is already ${state}`,
+  })
+}
+
 export async function getGroupExpensesParticipants(groupId: string) {
   const [payers, paidFor] = await Promise.all([
     prisma.expense.findMany({
@@ -214,11 +299,10 @@ export async function updateExpense(
   expenseFormValues: ExpenseFormValues,
   participantId?: string,
 ) {
-  const group = await getGroup(groupId)
-  if (!group) throw new Error(`Invalid group ID: ${groupId}`)
-
-  const existingExpense = await getExpense(groupId, expenseId)
-  if (!existingExpense) throw new Error(`Invalid expense ID: ${expenseId}`)
+  const { expense: existingExpense, group } = await getExpenseOfOpenGroup(
+    groupId,
+    expenseId,
+  )
 
   for (const participant of [
     expenseFormValues.paidBy,
@@ -361,6 +445,32 @@ export async function updateGroup(
 ) {
   const existingGroup = await getGroup(groupId)
   if (!existingGroup) throw new Error('Invalid group ID')
+
+  const removedParticipantIds = existingGroup.participants
+    .filter((p) => !groupFormValues.participants.some((p2) => p2.id === p.id))
+    .map((p) => p.id)
+
+  // Removing a participant cascades to the expenses they paid for or share
+  // in, which would get around the closed lock. Open groups are unaffected.
+  if (existingGroup.closedAt && removedParticipantIds.length > 0) {
+    const affectedExpenses = await prisma.expense.count({
+      where: {
+        groupId,
+        OR: [
+          { paidById: { in: removedParticipantIds } },
+          {
+            paidFor: { some: { participantId: { in: removedParticipantIds } } },
+          },
+        ],
+      },
+    })
+    if (affectedExpenses > 0) {
+      throw new TRPCError({
+        code: 'PRECONDITION_FAILED',
+        message: GROUP_CLOSED_PARTICIPANT_MESSAGE,
+      })
+    }
+  }
 
   await logActivity(groupId, ActivityType.UPDATE_GROUP, { participantId })
 
@@ -533,8 +643,10 @@ export async function logActivity(
   groupId: string,
   activityType: ActivityType,
   extra?: { participantId?: string; expenseId?: string; data?: string },
+  // Pass a transaction client to write the activity inside that transaction.
+  client: Prisma.TransactionClient = prisma,
 ) {
-  return prisma.activity.create({
+  return client.activity.create({
     data: {
       id: randomId(),
       groupId,
@@ -564,6 +676,8 @@ async function createRecurringExpenses() {
         nextExpenseDate: {
           lte: utcDateFromLocal,
         },
+        // Closed groups get no new occurrences; they catch up once reopened.
+        currentFrameExpense: { group: { closedAt: null } },
       },
       include: {
         currentFrameExpense: {

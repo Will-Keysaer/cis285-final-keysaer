@@ -181,6 +181,30 @@
       "description": "It may already have been restored, or its deletion date has passed. Reload the page to see its current state."
     }
   },
+  "GroupClosedNotice": {
+    "title": "Closed",
+    "description": "This group was closed on {date}. Expenses can no longer be added, edited or deleted.",
+    "reopen": "Reopen group",
+    "ErrorToast": {
+      "title": "Could not reopen the group",
+      "description": "Reload the page to see its current state."
+    }
+  },
+  "CloseGroup": {
+    "title": "Close group",
+    "description": "Closing a group freezes its expenses. You can reopen it at any time.",
+    "close": "Close group",
+    "reopen": "Reopen group",
+    "closedDescription": "This group is closed. Reopen it to add, edit or delete expenses again.",
+    "confirmTitle": "Close this group?",
+    "confirmDescription": "No one will be able to add, edit or delete expenses until it is reopened.",
+    "cancel": "Cancel",
+    "errorTitle": "This group is closed",
+    "ErrorToast": {
+      "title": "Could not change the group",
+      "description": "Reload the page to see its current state."
+    }
+  },
   "ExpenseForm": {
     "Income": {
       "create": "Create income",
@@ -463,7 +487,9 @@
       "older": "Older"
     },
     "groupDeletionScheduled": "Group scheduled for deletion by <strong>{participant}</strong>.",
-    "groupRestored": "Group restored by <strong>{participant}</strong>."
+    "groupRestored": "Group restored by <strong>{participant}</strong>.",
+    "groupClosed": "Group closed by <strong>{participant}</strong>.",
+    "groupReopened": "Group reopened by <strong>{participant}</strong>."
   },
   "Information": {
     "title": "Information",

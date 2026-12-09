@@ -1,0 +1,68 @@
+@startuml sequence
+' F1 - Close a group (planned design, not yet implemented).
+' (a) Closing a group, (b) a rejected attempt to add an expense to a closed group.
+
+title F1 - Close a group: sequence
+
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+autonumber
+
+actor User
+participant "UI\nedit/close-group-button.tsx\nexpenses/create-expense-form.tsx" as UI
+participant "tRPC\n/api/trpc route\n+ groups router" as TRPC
+participant "zod input\nvalidation" as Zod
+participant "lib/api.ts\nclose check" as Api
+participant "Prisma Client\n(lib/prisma.ts)" as Prisma
+database "PostgreSQL" as DB
+
+== (a) Close a group ==
+
+User -> UI : click "Close group"
+UI -> TRPC : trpc.groups.close.useMutation()\n{ groupId, participantId }
+TRPC -> Zod : z.object({ groupId: z.string().min(1),\n participantId: z.string().optional() })
+Zod --> TRPC : input OK
+TRPC -> Api : closeGroup(groupId, participantId)
+Api -> Prisma : prisma.$transaction(async (tx) => ...)
+Prisma -> DB : BEGIN
+group single transaction
+  Api -> Prisma : tx.group.updateMany({ where: { id, closedAt: null },\n data: { closedAt: new Date() } })
+  Prisma -> DB : UPDATE "Group" SET "closedAt" = now()\nWHERE id = $1 AND "closedAt" IS NULL
+  DB --> Prisma : 1 row
+  Prisma --> Api : { count: 1 }
+  note right of Api
+    count = 0 -> throw PRECONDITION_FAILED
+    ("Group is already closed"): ROLLBACK,
+    no activity written
+  end note
+  Api -> Prisma : tx.activity.create({ activityType: CLOSE_GROUP })
+  Prisma -> DB : INSERT INTO "Activity" ...
+  DB --> Prisma : ok
+end
+Prisma -> DB : COMMIT
+Api --> TRPC : void
+TRPC --> UI : 200 OK
+UI -> UI : utils.groups.invalidate()\n-> "Closed" banner shown,\nadd-expense buttons hidden
+
+== (b) Rejected: add an expense to a closed group ==
+
+User -> UI : submit expense form\n(e.g. stale tab, or direct URL)
+UI -> TRPC : trpc.groups.expenses.create.useMutation()\n{ groupId, expenseFormValues, ... }
+TRPC -> Zod : expenseFormSchema + groupId
+Zod --> TRPC : input OK
+TRPC -> Api : createExpense(values, groupId, ...)
+Api -> Prisma : group.findUnique({ where: { id: groupId } })
+Prisma -> DB : SELECT ... FROM "Group" WHERE id = $1
+DB --> Prisma : row (closedAt = 2026-12-01 ...)
+Prisma --> Api : group
+Api -> Api : assertGroupOpen(group)\nclosedAt != null
+Api --> TRPC : throw TRPCError\nPRECONDITION_FAILED\n"This group is closed..."
+note right of Api
+  Thrown before logActivity()
+  and before expense.create():
+  nothing is written.
+end note
+TRPC --> UI : HTTP 412 + error message
+UI -> User : destructive toast\n"This group is closed"
+
+@enduml
